@@ -1,0 +1,25 @@
+version: '3.8'
+
+services:
+    postgres:
+        image: postgres:15-alpine
+        container_name: talent-carriage-postgres
+        restart: unless-stopped
+        environment:
+            POSTGRES_DB: talent_carriage_dev
+            POSTGRES_USER: talent_carriage_user
+            POSTGRES_PASSWORD: dev_password
+            PGDATA: /var/lib/postgresql/data/pgdata
+        ports:
+            - '5432:5432'
+        volumes:
+            - postgres_data:/var/lib/postgresql/data
+        healthcheck:
+            test: ['CMD-SHELL', 'pg_isready -U talent_carriage_user -d talent_carriage_dev']
+            interval: 10s
+            timeout: 5s
+            retries: 5
+
+volumes:
+    postgres_data:
+        driver: local

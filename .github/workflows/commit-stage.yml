@@ -1,0 +1,117 @@
+name: Backend Commit Stage
+
+on:
+    push:
+        branches: [main]
+    pull_request:
+        branches: [main]
+    workflow_dispatch:
+        inputs:
+            pact_url:
+                description: 'URL of the pact file to verify'
+                required: false
+
+jobs:
+    commit-stage:
+        runs-on: ubuntu-latest
+        permissions:
+            contents: write
+            packages: write
+
+        steps:
+            - name: Checkout Code
+              uses: actions/checkout@v4
+
+            - name: Setup Node.js
+              uses: actions/setup-node@v4
+              with:
+                  node-version: '22'
+                  cache: 'npm'
+
+            - name: Install Dependencies
+              run: npm ci
+
+            - name: Compile Code (TypeScript)
+              run: npm run build
+
+            - name: Run Unit Tests
+              run: npm run test:unit -- --coverage --watchAll=false
+
+            - name: Run Provider Contract Verification
+              if: (github.event_name == 'push' && github.ref == 'refs/heads/main') || github.event_name == 'workflow_dispatch'
+              run: npm run test:contract
+              env:
+                  PACT_BROKER_BASE_URL: ${{ secrets.PACT_BROKER_BASE_URL }}
+                  PACT_BROKER_TOKEN: ${{ secrets.PACT_BROKER_TOKEN }}
+                  GITHUB_SHA: ${{ github.sha }}
+                  PACT_URL: ${{ github.event.inputs.pact_url }}
+
+            - name: Start Test Database
+              run: docker compose up postgres -d
+
+            - name: Wait for Test Database
+              run: |
+                  until docker compose exec postgres pg_isready -U talent_carriage_user -d talent_carriage_dev; do
+                      echo "Waiting for test database..."
+                      sleep 2
+                  done
+
+            - name: Setup Test Environment
+              run: |
+                  echo "DATABASE_URL=postgresql://talent_carriage_user:dev_password@localhost:5432/talent_carriage_dev" >> .env
+                  echo "MIGRATION_DATABASE_URL=postgresql://talent_carriage_user:dev_password@localhost:5432/talent_carriage_dev" >> .env
+
+            - name: Run Narrow Integration Tests
+              run: npm run test:integration
+
+            - name: Stop Test Database
+              if: always()
+              run: docker compose down
+
+            - name: Run Component Tests
+              run: npm run test:component
+
+            - name: Run Linting
+              run: npm run lint
+
+            - name: Run Static Code Analysis
+              run: npm run lint:check
+
+    build-images:
+        runs-on: ubuntu-latest
+        needs: commit-stage
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        environment: ${{ matrix.environment }}
+        permissions:
+            id-token: write
+            contents: read
+
+        strategy:
+            matrix:
+                environment: [qa, prod]
+
+        steps:
+            - name: Checkout Code
+              uses: actions/checkout@v4
+
+            - name: Configure AWS Credentials
+              uses: aws-actions/configure-aws-credentials@v4
+              with:
+                  role-to-assume: ${{ secrets.AWS_ROLE_TO_ASSUME_ARN }}
+                  aws-region: ${{ secrets.AWS_REGION }}
+                  role-session-name: tc-backend-commit
+
+            - name: Login to Amazon ECR
+              id: login-ecr
+              uses: aws-actions/amazon-ecr-login@v2
+
+            - name: Build and Push Docker Image
+              env:
+                  ECR_REGISTRY: ${{ steps.login-ecr.outputs.registry }}
+                  ECR_REPOSITORY: ${{ matrix.environment }}-tc-backend
+                  IMAGE_TAG: ${{ github.sha }}
+              run: |
+                  docker build -t $ECR_REGISTRY/$ECR_REPOSITORY:$IMAGE_TAG .
+                  docker tag $ECR_REGISTRY/$ECR_REPOSITORY:$IMAGE_TAG $ECR_REGISTRY/$ECR_REPOSITORY:latest
+                  docker push $ECR_REGISTRY/$ECR_REPOSITORY:$IMAGE_TAG
+                  docker push $ECR_REGISTRY/$ECR_REPOSITORY:latest

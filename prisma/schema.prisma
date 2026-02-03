@@ -1,0 +1,283 @@
+// This is your Prisma schema file,
+// learn more about it in the docs: https://pris.ly/d/prisma-schema
+
+// Looking for ways to speed up your queries, or scale easily with your serverless or edge functions?
+// Try Prisma Accelerate: https://pris.ly/cli/accelerate-init
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+// change name to swipe report related data
+model SwipeReport {
+  id                    String           @id @default(uuid()) @db.Uuid
+  employeeId            String           @map("employee_id") @db.Uuid
+  organizationId        String           @map("organization_id") @db.Uuid
+  workDate              DateTime         @map("work_date") @db.Date
+  inTime                DateTime?        @map("in_time") @db.Timestamptz(6)
+  outTime               DateTime?        @map("out_time") @db.Timestamptz(6)
+  status                AttendanceStatus @map("status")
+  attendanceType        AttendanceType   @default(FullAttendance) @map("attendance_type")
+  timeSpent             Int?             @map("time_spent")
+  isAttendanceProcessed Boolean          @default(false) @map("is_attendance_processed")
+  createdAt             DateTime         @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt             DateTime?        @updatedAt @map("updated_at") @db.Timestamptz(6)
+  deletedAt             DateTime?        @map("deleted_at") @db.Timestamptz(6)
+
+  attendanceMappings AttendanceMapping[]
+  employee           Employee            @relation(fields: [employeeId], references: [id])
+  organization       Organization        @relation(fields: [organizationId], references: [id])
+
+  @@map("swipe_reports")
+}
+
+model Employee {
+  id             String    @id @default(uuid()) @db.Uuid
+  organizationId String    @map("organization_id") @db.Uuid
+  code           String    @map("code") @db.VarChar(20)
+  name           String    @map("name") @db.VarChar(200)
+  department     String?   @map("department") @db.VarChar(200)
+  phoneNumber    String?   @map("phone_number") @db.VarChar(100)
+  dateOfJoining  DateTime  @map("date_of_joining") @db.Date
+  dateOfLeaving  DateTime? @map("date_of_leaving") @db.Date
+
+  organization      Organization      @relation(fields: [organizationId], references: [id])
+  manager           EmployeeManager?  @relation("subordinate")
+  subordinates      EmployeeManager[] @relation("manager")
+  employeeShift     EmployeeShift?
+  swipeReports      SwipeReport[]
+  attendances       Attendance[]
+  attendanceLogs    AttendanceLog[]
+  employeePenalties EmployeePenalty[]
+
+  whatsAppSessions WhatsAppSession[]
+
+  @@map("employees")
+}
+
+model EmployeePenalty {
+  id             String   @id @default(uuid()) @db.Uuid
+  employeeId     String   @map("employee_id") @db.Uuid
+  organizationId String   @map("organization_id") @db.Uuid
+  incidentDate   DateTime @map("incident_date") @db.Date
+
+  employee     Employee     @relation(fields: [employeeId], references: [id])
+  organization Organization @relation(fields: [organizationId], references: [id])
+
+  @@map("employee_penalties")
+}
+
+model EmployeeManager {
+  id             String @id @default(uuid()) @db.Uuid
+  employeeId     String @unique @map("employee_id") @db.Uuid
+  managerId      String @map("manager_id") @db.Uuid
+  organizationId String @map("organization_id") @db.Uuid
+
+  employee     Employee     @relation("subordinate", fields: [employeeId], references: [id])
+  manager      Employee     @relation("manager", fields: [managerId], references: [id])
+  organization Organization @relation(fields: [organizationId], references: [id])
+
+  @@map("employee_manager")
+}
+
+model Organization {
+  id        String    @id @default(uuid()) @db.Uuid
+  code      String    @map("code") @db.VarChar(20)
+  name      String    @map("name") @db.VarChar(200)
+  createdAt DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt DateTime? @updatedAt @map("updated_at") @db.Timestamptz(6)
+  deletedAt DateTime? @map("deleted_at") @db.Timestamptz(6)
+
+  shifts            Shift[]
+  organizationRules OrganizationRule[]
+  employees         Employee[]
+  swipeReports      SwipeReport[]
+  employeePenalties EmployeePenalty[]
+  employeeManagers  EmployeeManager[]
+  employeeShifts    EmployeeShift[]
+  attendances       Attendance[]
+  attendanceLogs    AttendanceLog[]
+
+  @@map("organizations")
+}
+
+model Shift {
+  id                    String    @id @default(uuid()) @db.Uuid
+  organizationId        String    @map("organization_id") @db.Uuid
+  name                  String    @map("name") @db.VarChar(200)
+  sessionOneStartTime   DateTime  @map("session_one_start_time") @db.Time
+  sessionOneEndTime     DateTime  @map("session_one_end_time") @db.Time
+  sessionTwoStartTime   DateTime  @map("session_two_start_time") @db.Time
+  sessionTwoEndTime     DateTime  @map("session_two_end_time") @db.Time
+  halfDayHours          Float     @map("half_day_hours")
+  fullDayHours          Float     @map("full_day_hours")
+  isActive              Boolean   @default(true) @map("is_active")
+  isLateRuleApplicable  Boolean   @default(true) @map("is_late_rule_applicable")
+  isEarlyRuleApplicable Boolean   @default(true) @map("is_early_rule_applicable")
+  createdAt             DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt             DateTime? @updatedAt @map("updated_at") @db.Timestamptz(6)
+  deletedAt             DateTime? @map("deleted_at") @db.Timestamptz(6)
+
+  organization   Organization    @relation(fields: [organizationId], references: [id])
+  employeeShifts EmployeeShift[]
+
+  @@map("shifts")
+}
+
+model EmployeeShift {
+  id             String @id @default(uuid()) @db.Uuid
+  employeeId     String @unique @map("employee_id") @db.Uuid
+  shiftId        String @map("shift_id") @db.Uuid
+  organizationId String @map("organization_id") @db.Uuid
+
+  employee     Employee     @relation(fields: [employeeId], references: [id])
+  shift        Shift        @relation(fields: [shiftId], references: [id])
+  organization Organization @relation(fields: [organizationId], references: [id])
+
+  @@map("employee_shifts")
+}
+
+model Rule {
+  id           String    @id @default(uuid()) @db.Uuid
+  name         String    @map("name") @db.VarChar(200)
+  defaultValue String    @map("default_value") @db.VarChar(200)
+  isActive     Boolean   @default(true) @map("is_active")
+  createdAt    DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt    DateTime? @updatedAt @map("updated_at") @db.Timestamptz(6)
+  deletedAt    DateTime? @map("deleted_at") @db.Timestamptz(6)
+
+  organizationRules OrganizationRule[]
+
+  @@map("rules")
+}
+
+model OrganizationRule {
+  id             String    @id @default(uuid()) @db.Uuid
+  organizationId String    @map("organization_id") @db.Uuid
+  ruleId         String    @map("rule_id") @db.Uuid
+  value          String    @map("value") @db.VarChar(200)
+  isActive       Boolean   @default(true) @map("is_active")
+  createdAt      DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt      DateTime? @updatedAt @map("updated_at") @db.Timestamptz(6)
+  deletedAt      DateTime? @map("deleted_at") @db.Timestamptz(6)
+
+  organization Organization @relation(fields: [organizationId], references: [id])
+  rule         Rule         @relation(fields: [ruleId], references: [id])
+
+  @@map("organization_rules")
+}
+
+enum AttendanceStatus {
+  present
+  absent
+  on_approved_leave
+  pending_approval
+  weekly_off
+  holiday
+  unscheduled_work
+  incomplete_hours
+  late_coming
+  early_leaving
+  present_overtime
+  unauthorized_work
+  full_day
+  half_day
+  pending_s
+  lop
+  single_swipe
+  sl
+  pl
+  cl
+  el
+  half_day_cl
+  half_day_pl
+  half_day_sl
+  comp_off
+  pending_l
+  weekly_off_present
+}
+
+enum AttendanceType {
+  FullAttendance
+  NoAttendance
+  SinglePunch
+}
+
+model AttendanceMapping {
+  id            String   @id @default(uuid()) @db.Uuid
+  swipeReportId String   @map("swipe_report_id") @db.Uuid
+  attendanceId  String   @map("attendance_id") @db.Uuid
+  createdAt     DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  swipeReport SwipeReport @relation(fields: [swipeReportId], references: [id])
+  attendance  Attendance  @relation(fields: [attendanceId], references: [id])
+
+  @@map("attendance_mapping")
+}
+
+model Attendance {
+  id                   String            @id @default(uuid()) @db.Uuid
+  employeeId           String            @map("employee_id") @db.Uuid
+  organizationId       String            @map("organization_id") @db.Uuid
+  workDate             DateTime          @map("work_date") @db.Date
+  inTime               DateTime?         @map("in_time") @db.Timestamptz(6)
+  outTime              DateTime?         @map("out_time") @db.Timestamptz(6)
+  status               AttendanceStatus? @map("status")
+  expectedStatus       AttendanceStatus  @map("expected_status")
+  isManagerActionTaken Boolean           @default(false) @map("is_manager_action_taken")
+  isDiscrepancy        Boolean           @default(false) @map("is_discrepancy")
+  updatedBy            String?           @map("updated_by") @db.Uuid
+  createdAt            DateTime          @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt            DateTime?         @updatedAt @map("updated_at") @db.Timestamptz(6)
+  deletedAt            DateTime?         @map("deleted_at") @db.Timestamptz(6)
+
+  attendanceLogs     AttendanceLog[]
+  attendanceMappings AttendanceMapping[]
+
+  employee     Employee     @relation(fields: [employeeId], references: [id])
+  organization Organization @relation(fields: [organizationId], references: [id])
+
+  @@map("attendance")
+}
+
+model AttendanceLog {
+  id                   String            @id @default(uuid()) @db.Uuid
+  attendanceId         String            @map("attendance_id") @db.Uuid
+  organizationId       String            @map("organization_id") @db.Uuid
+  employeeId           String            @map("employee_id") @db.Uuid
+  workDate             DateTime          @map("work_date") @db.Date
+  inTime               DateTime?         @map("in_time") @db.Timestamptz(6)
+  outTime              DateTime?         @map("out_time") @db.Timestamptz(6)
+  importStatus         AttendanceStatus  @map("import_status")
+  status               AttendanceStatus? @map("status")
+  attendanceType       AttendanceType    @map("attendance_type")
+  timeSpent            Int?              @map("time_spent")
+  expectedStatus       AttendanceStatus  @map("expected_status")
+  isManagerActionTaken Boolean           @default(false) @map("is_manager_action_taken")
+  isDiscrepancy        Boolean           @default(false) @map("is_discrepancy")
+  updatedBy            String?           @map("updated_by") @db.Uuid
+  createdAt            DateTime          @default(now()) @map("created_at") @db.Timestamptz(6)
+  loggedAt             DateTime          @default(now()) @map("logged_at") @db.Timestamptz(6)
+
+  attendance   Attendance   @relation(fields: [attendanceId], references: [id])
+  employee     Employee     @relation(fields: [employeeId], references: [id])
+  organization Organization @relation(fields: [organizationId], references: [id])
+
+  @@map("attendance_logs")
+}
+
+model WhatsAppSession {
+  id          String   @id @default(uuid()) @db.Uuid
+  managerId   String   @unique @map("manager_id") @db.Uuid
+  sessionData Json     @map("session_data")
+  expiresAt   DateTime @map("expires_at") @db.Timestamptz(6)
+
+  manager Employee @relation(fields: [managerId], references: [id])
+
+  @@map("whatsapp_sessions")
+}
